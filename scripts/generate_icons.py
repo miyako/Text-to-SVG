@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Optional bootstrap: rasterize assets/icon-source.svg into starter icons.
+"""Optional bootstrap: render assets/icon-source.svg into starter icons.
 
-Committed Resources/logo.png and logo.svg are the source of truth and may be
-custom artwork. This helper only creates icons that are missing; it never
-overwrites existing files. Validate committed icons with validate_icons.py.
+The source SVG either embeds a PNG as a base64 data URI (copied through
+unchanged) or describes 64x64 vector shapes that are rasterized. Committed
+Resources/logo.png and logo.svg are the source of truth and may be custom
+artwork. This helper only creates icons that are missing; it never overwrites
+existing files. Validate committed icons with validate_icons.py.
 """
 import argparse
 import base64
@@ -37,6 +39,14 @@ def render(source):
     svg = ET.fromstring(source)
     if svg.attrib.get("viewBox") != "0 0 64 64":
         raise ValueError("icon renderer requires the 64x64 viewBox")
+    for element in svg:
+        if element.tag.rsplit("}", 1)[-1] == "image":
+            href = (element.attrib.get("{http://www.w3.org/1999/xlink}href")
+                    or element.attrib.get("href") or "")
+            prefix = "data:image/png;base64,"
+            if not href.startswith(prefix):
+                raise ValueError("icon image must embed a base64 PNG data URI")
+            return base64.b64decode(href[len(prefix):])
     shapes = []
     for element in svg:
         kind = element.tag.rsplit("}", 1)[-1]
