@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Validate the committed component icons (custom artwork is the source of truth).
 
-Checks that Resources/logo.png is a PNG (signature and a well-formed IHDR chunk)
-and Resources/logo.svg is well-formed XML with an SVG root element. The icons are
-never compared against, or regenerated from, any generator output.
+Checks that Resources/logo.png is a well-formed non-interlaced 512x512 8-bit
+RGBA PNG (signature and IHDR chunk values) and Resources/logo.svg is
+well-formed XML with an SVG root element. The icons are never compared
+against, or regenerated from, any generator output.
 """
 import argparse
 import json
@@ -33,9 +34,8 @@ def validate_png(path):
     if checksum != zlib.crc32(kind + payload) & 0xffffffff:
         raise ValueError("icon PNG IHDR checksum mismatch: " + str(path))
     width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", payload)
-    if (width == 0 or height == 0 or depth not in VALID_DEPTHS.get(color, ())
-            or compression != 0 or filtering != 0 or interlace not in (0, 1)):
-        raise ValueError("icon PNG IHDR has invalid values: " + str(path))
+    if (width, height, depth, color, compression, filtering, interlace) != (512, 512, 8, 6, 0, 0, 0):
+        raise ValueError("icon PNG must be a non-interlaced 512x512 8-bit RGBA PNG: " + str(path))
     return width, height
 
 

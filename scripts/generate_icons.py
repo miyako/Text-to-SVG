@@ -46,7 +46,12 @@ def render(source):
             prefix = "data:image/png;base64,"
             if not href.startswith(prefix):
                 raise ValueError("icon image must embed a base64 PNG data URI")
-            return base64.b64decode(href[len(prefix):])
+            png = base64.b64decode(href[len(prefix):])
+            if (png[:8] != b"\x89PNG\r\n\x1a\n" or len(png) < 33
+                    or png[12:16] != b"IHDR"
+                    or struct.unpack(">IIBBBBB", png[16:29]) != (512, 512, 8, 6, 0, 0, 0)):
+                raise ValueError("embedded icon PNG must be a non-interlaced 512x512 8-bit RGBA PNG")
+            return png
     shapes = []
     for element in svg:
         kind = element.tag.rsplit("}", 1)[-1]
@@ -62,11 +67,11 @@ def render(source):
             raise ValueError("unsupported SVG element: " + kind)
         shapes.append((kind, data, rgba))
     rows = bytearray()
-    for py in range(1024):
+    for py in range(512):
         rows.append(0)
-        y = (py + 0.5) / 16
-        for px in range(1024):
-            x = (px + 0.5) / 16
+        y = (py + 0.5) / 8
+        for px in range(512):
+            x = (px + 0.5) / 8
             color = b"\0\0\0\0"
             for kind, data, rgba in shapes:
                 if kind == "rect":
@@ -78,7 +83,7 @@ def render(source):
                     color = rgba
             rows.extend(color)
     return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 1024, 8, 6, 0, 0, 0))
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 512, 512, 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(bytes(rows), 9))
             + chunk(b"IEND", b""))
 

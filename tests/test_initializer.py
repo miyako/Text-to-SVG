@@ -119,7 +119,7 @@ class InitializerTests(unittest.TestCase):
 
 
 class IconTests(unittest.TestCase):
-    """Committed icons are custom artwork; only structural validity is required."""
+    """Committed icons are custom artwork; they must be valid 512x512 RGBA PNG-in-SVG."""
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "scripts"))

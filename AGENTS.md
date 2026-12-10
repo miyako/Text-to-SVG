@@ -609,8 +609,8 @@ cross-build or optional skipped workflow as passed.
 The committed `component/<name>/Resources/logo.png` and `logo.svg` are the
 **source of truth** and may be hand-made custom artwork; they are not required
 to match any generator output. `python3 scripts/validate_icons.py` (CI and
-`accept_local.py`) only checks that `logo.png` is a real PNG (signature and a
-valid IHDR) and `logo.svg` is well-formed SVG XML. `scripts/generate_icons.py`
+`accept_local.py`) only checks that `logo.png` is a well-formed non-interlaced
+512x512 8-bit RGBA PNG and `logo.svg` is well-formed SVG XML. `scripts/generate_icons.py`
 is an optional bootstrap that rasterizes `assets/icon-source.svg` into starter
 icons only when both are missing; it refuses to overwrite existing icons. Never
 rename SVG to PNG.
