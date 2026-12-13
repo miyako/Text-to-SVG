@@ -119,61 +119,71 @@ class InitializerTests(unittest.TestCase):
 
 
 class IconTests(unittest.TestCase):
-    """Committed icons are custom artwork; they must be valid 512x512 RGBA PNG-in-SVG."""
+    """assets/logo.png is the source of truth; Resources icons are derived from it."""
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "scripts"))
-        import validate_icons
         import generate_icons
-        self.validate_icons = validate_icons
         self.generate_icons = generate_icons
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         (self.root / "template.json").write_text(json.dumps({"repository": "Icons"}))
         self.resources = self.root / "component/Icons/Resources"
-        self.resources.mkdir(parents=True)
         (self.root / "assets").mkdir()
-        shutil.copy(ROOT / "assets/icon-source.svg", self.root / "assets/icon-source.svg")
+        shutil.copy(ROOT / "assets/logo.png", self.root / "assets/logo.png")
 
     def tearDown(self):
         sys.path.remove(str(ROOT / "scripts"))
         self.temp.cleanup()
 
-    def test_committed_icons_are_valid(self):
-        self.validate_icons.validate(ROOT)
+    def test_committed_icons_match_assets(self):
+        self.generate_icons.generate(ROOT, check=True)
 
-    def test_custom_icons_accepted_without_matching_generator(self):
-        png = (ROOT / "component" / json.loads((ROOT / "template.json").read_text())["repository"]
-               / "Resources/logo.png").read_bytes()
-        (self.resources / "logo.png").write_bytes(png)
-        (self.resources / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
-        self.validate_icons.validate(self.root)
-
-    def test_invalid_icons_rejected(self):
-        good = ROOT / "component" / json.loads((ROOT / "template.json").read_text())["repository"] / "Resources"
-        cases = [
-            ("logo.png", b"not a png", "signature"),
-            ("logo.png", (good / "logo.png").read_bytes()[:20], "truncated"),
-            ("logo.png", (good / "logo.png").read_bytes()[:29] + b"\0\0\0\0", "checksum"),
-            ("logo.svg", b"<svg", "."),
-            ("logo.svg", b"<html/>", "not an SVG"),
-        ]
-        for name, content, message in cases:
-            with self.subTest(name=name, message=message):
-                shutil.copy(good / "logo.png", self.resources / "logo.png")
-                (self.resources / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
-                (self.resources / name).write_bytes(content)
-                with self.assertRaisesRegex(Exception, message):
-                    self.validate_icons.validate(self.root)
-        (self.resources / "logo.svg").unlink()
-        with self.assertRaisesRegex(ValueError, "missing"):
-            self.validate_icons.validate(self.root)
-
-    def test_generator_bootstraps_but_never_overwrites(self):
+    def test_generate_derives_byte_identical_copies(self):
         self.generate_icons.generate(self.root)
-        self.validate_icons.validate(self.root)
-        custom = b"custom"
-        (self.resources / "logo.png").write_bytes(custom)
-        with self.assertRaisesRegex(ValueError, "refusing to overwrite"):
-            self.generate_icons.generate(self.root)
-        self.assertEqual((self.resources / "logo.png").read_bytes(), custom)
+        png = (self.root / "assets/logo.png").read_bytes()
+        self.assertEqual((self.resources / "logo.png").read_bytes(), png)
+        svg = (self.resources / "logo.svg").read_bytes()
+        self.assertEqual(svg, self.generate_icons.render_svg(png))
+        self.assertEqual((self.root / "assets/logo.svg").read_bytes(), svg)
+        self.generate_icons.generate(self.root, check=True)
+
+    def test_generate_overwrites_stale_resources_and_check_detects_them(self):
+        self.generate_icons.generate(self.root)
+        (self.resources / "logo.png").write_bytes(b"hand-edited")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.generate_icons.generate(self.root, check=True)
+        self.generate_icons.generate(self.root)
+        self.generate_icons.generate(self.root, check=True)
+
+    def test_check_reports_missing_copies(self):
+        with self.assertRaisesRegex(ValueError, "missing or stale"):
+            self.generate_icons.generate(self.root, check=True)
+
+    def test_invalid_source_rejected(self):
+        good = (self.root / "assets/logo.png").read_bytes()
+        cases = [
+            (b"not a png", "not a PNG"),
+            (good[:20], "truncated|IHDR"),
+            (good[:29] + b"\0\0\0\0" + good[33:], "corrupt"),
+        ]
+        for content, message in cases:
+            with self.subTest(message=message):
+                (self.root / "assets/logo.png").write_bytes(content)
+                with self.assertRaisesRegex(ValueError, message):
+                    self.generate_icons.generate(self.root)
+        self.assertFalse((self.resources / "logo.png").exists())
+
+    def test_from_source_scales_artwork_to_512_rgba(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        Image.new("RGB", (300, 120), (200, 0, 0)).save(self.root / "assets/logo-source.png")
+        self.generate_icons.generate(self.root, from_source=self.root / "assets/logo-source.png")
+        with Image.open(self.root / "assets/logo.png") as image:
+            self.assertEqual((image.size, image.mode), ((512, 512), "RGBA"))
+            self.assertEqual(image.getpixel((0, 0))[3], 0)
+        self.generate_icons.generate(self.root, check=True)
+        with self.assertRaisesRegex(ValueError, "cannot be combined"):
+            self.generate_icons.generate(self.root, check=True, from_source=self.root / "assets/logo-source.png")

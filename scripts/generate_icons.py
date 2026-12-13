@@ -1,119 +1,236 @@
 #!/usr/bin/env python3
-"""Optional bootstrap: render assets/icon-source.svg into starter icons.
+"""Generate the 64x64 SVG icon from a 512x512 8-bit RGBA assets/logo.png and copy both into Resources.
 
-The source SVG either embeds a PNG as a base64 data URI (copied through
-unchanged) or describes 64x64 vector shapes that are rasterized. Committed
-Resources/logo.png and logo.svg are the source of truth and may be custom
-artwork. This helper only creates icons that are missing; it never overwrites
-existing files. Validate committed icons with validate_icons.py.
+With --from-source, first scale assets/logo-source.png (or a given image) into assets/logo.png;
+only that option needs Pillow.
 """
 import argparse
 import base64
+import io
 import json
 from pathlib import Path
 import struct
 import sys
-import xml.etree.ElementTree as ET
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+PNG_BIT_DEPTHS = {
+    0: {1, 2, 4, 8, 16},
+    2: {8, 16},
+    3: {1, 2, 4, 8},
+    4: {8, 16},
+    6: {8, 16},
+}
+ADAM7_PASSES = (
+    (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+    (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+)
+MAX_ICON_IMAGE_BYTES = 64 * 1024 * 1024
+ICON_SIZE = 512
+# PNG-in-SVG: one 64x64 <image> whose data URI is the byte-identical logo.png.
+SVG_HEADER = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n'
+    '<svg xmlns="http://www.w3.org/2000/svg" height="64" viewport-fill-opacity="0" '
+    'width="64" xmlns:xlink="http://www.w3.org/1999/xlink">\n\n'
+    '  <image height="64" width="64" x="0" xlink:href="data:image/png;base64,')
+SVG_FOOTER = '" y="0"/>\n\n</svg>\n'
 
 
-def chunk(kind, payload):
-    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
+def _png_scanline_layout(info):
+    channels = PNG_CHANNELS[info["color_type"]]
+    bits_per_pixel = channels * info["bit_depth"]
+    passes = ((0, 0, 1, 1),) if info["interlace"] == 0 else ADAM7_PASSES
+    for x0, y0, x_step, y_step in passes:
+        pass_width = 0 if info["width"] <= x0 else (info["width"] - x0 + x_step - 1) // x_step
+        pass_height = 0 if info["height"] <= y0 else (info["height"] - y0 + y_step - 1) // y_step
+        if not pass_width or not pass_height:
+            continue
+        row_bytes = (pass_width * bits_per_pixel + 7) // 8
+        yield pass_height, 1 + row_bytes
 
 
-def inside_polygon(x, y, points):
-    inside = False
-    previous = points[-1]
-    for current in points:
-        x1, y1 = previous
-        x2, y2 = current
-        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
-            inside = not inside
-        previous = current
-    return inside
+def _png_image_bytes(info):
+    return sum(rows * row_bytes for rows, row_bytes in _png_scanline_layout(info))
 
 
-def render(source):
-    svg = ET.fromstring(source)
-    if svg.attrib.get("viewBox") != "0 0 64 64":
-        raise ValueError("icon renderer requires the 64x64 viewBox")
-    for element in svg:
-        if element.tag.rsplit("}", 1)[-1] == "image":
-            href = (element.attrib.get("{http://www.w3.org/1999/xlink}href")
-                    or element.attrib.get("href") or "")
-            prefix = "data:image/png;base64,"
-            if not href.startswith(prefix):
-                raise ValueError("icon image must embed a base64 PNG data URI")
-            png = base64.b64decode(href[len(prefix):])
-            if (png[:8] != b"\x89PNG\r\n\x1a\n" or len(png) < 33
-                    or png[12:16] != b"IHDR"
-                    or struct.unpack(">IIBBBBB", png[16:29]) != (512, 512, 8, 6, 0, 0, 0)):
-                raise ValueError("embedded icon PNG must be a non-interlaced 512x512 8-bit RGBA PNG")
-            return png
-    shapes = []
-    for element in svg:
-        kind = element.tag.rsplit("}", 1)[-1]
-        color = element.attrib["fill"]
-        if len(color) != 7 or not color.startswith("#"):
-            raise ValueError("icon fills must be six-digit hex colors")
-        rgba = bytes.fromhex(color[1:]) + b"\xff"
-        if kind == "rect":
-            data = tuple(float(element.attrib[key]) for key in ("x", "y", "width", "height"))
-        elif kind == "polygon":
-            data = [tuple(float(c) for c in p.split(",")) for p in element.attrib["points"].split()]
+def _check_png_filters(raw, info):
+    offset = 0
+    for rows, row_bytes in _png_scanline_layout(info):
+        for _ in range(rows):
+            if raw[offset] > 4:
+                raise ValueError("logo.png has an invalid scanline filter")
+            offset += row_bytes
+    if offset != len(raw):
+        raise ValueError("logo.png image data does not match IHDR")
+
+
+def png_info(png):
+    """Return IHDR metadata after validating chunks, CRCs, zlib data and scanlines."""
+    if png[:8] != PNG_SIGNATURE:
+        raise ValueError("logo.png is not a PNG")
+    position = 8
+    info = None
+    compressed = []
+    saw_idat = False
+    idat_closed = False
+    saw_palette = False
+    ended = False
+    while position < len(png):
+        if position + 12 > len(png):
+            raise ValueError("logo.png is truncated")
+        length = struct.unpack(">I", png[position:position + 4])[0]
+        kind = png[position + 4:position + 8]
+        payload = png[position + 8:position + 8 + length]
+        if length > 0x7FFFFFFF:
+            raise ValueError("logo.png has an invalid chunk length")
+        if len(payload) != length or position + 12 + length > len(png):
+            raise ValueError("logo.png is truncated")
+        checksum = struct.unpack(">I", png[position + 8 + length:position + 12 + length])[0]
+        if checksum != zlib.crc32(kind + payload) & 0xFFFFFFFF:
+            raise ValueError("logo.png has a corrupt " + kind.decode("latin-1") + " chunk")
+        if info is None:
+            if kind != b"IHDR" or length != 13:
+                raise ValueError("logo.png must start with a 13-byte IHDR")
+            width, height, bit_depth, color_type, compression, filter_method, interlace = struct.unpack(
+                ">IIBBBBB", payload)
+            if (width, height, bit_depth, color_type, compression, filter_method, interlace) != (512, 512, 8, 6, 0, 0, 0):
+                raise ValueError("logo.png must be a non-interlaced 512x512 8-bit RGBA PNG")
+            info = {"width": width, "height": height, "bit_depth": bit_depth,
+                    "color_type": color_type, "interlace": interlace}
+        elif kind == b"IEND":
+            if length != 0 or position + 12 + length != len(png):
+                raise ValueError("logo.png IEND must be the final empty chunk")
+            ended = True
+            break
         else:
-            raise ValueError("unsupported SVG element: " + kind)
-        shapes.append((kind, data, rgba))
-    rows = bytearray()
-    for py in range(512):
-        rows.append(0)
-        y = (py + 0.5) / 8
-        for px in range(512):
-            x = (px + 0.5) / 8
-            color = b"\0\0\0\0"
-            for kind, data, rgba in shapes:
-                if kind == "rect":
-                    left, top, width, height = data
-                    hit = left <= x < left + width and top <= y < top + height
-                else:
-                    hit = inside_polygon(x, y, data)
-                if hit:
-                    color = rgba
-            rows.extend(color)
-    return (b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", 512, 512, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(bytes(rows), 9))
-            + chunk(b"IEND", b""))
+            if kind == b"IHDR":
+                raise ValueError("logo.png has a duplicate IHDR")
+            if not all((65 <= byte <= 90) or (97 <= byte <= 122) for byte in kind):
+                raise ValueError("logo.png has an invalid chunk type")
+            if not (kind[0] & 0x20) and kind not in (b"PLTE", b"IDAT"):
+                raise ValueError("logo.png has an unsupported critical chunk " + kind.decode("latin-1"))
+            if kind == b"PLTE":
+                if saw_idat:
+                    raise ValueError("logo.png PLTE must precede IDAT")
+                if saw_palette:
+                    raise ValueError("logo.png has a duplicate PLTE")
+                entries = length // 3
+                if (info["color_type"] in (0, 4) or length == 0 or length % 3
+                        or entries > 256 or (info["color_type"] == 3
+                        and info["bit_depth"] < 8 and entries > 1 << info["bit_depth"])):
+                    raise ValueError("logo.png has an invalid PLTE")
+                saw_palette = True
+            elif kind == b"IDAT":
+                if idat_closed:
+                    raise ValueError("logo.png IDAT chunks must be consecutive")
+                saw_idat = True
+                compressed.append(payload)
+            elif saw_idat:
+                idat_closed = True
+        position += length + 12
+    if not ended:
+        raise ValueError("logo.png is missing IEND")
+    if not compressed:
+        raise ValueError("logo.png must contain IDAT")
+    if info["color_type"] == 3 and not saw_palette:
+        raise ValueError("logo.png palette PNG requires PLTE")
+    expected = _png_image_bytes(info)
+    if expected > MAX_ICON_IMAGE_BYTES:
+        raise ValueError("logo.png decoded image data exceeds 64 MiB")
+    inflater = zlib.decompressobj()
+    try:
+        raw = inflater.decompress(b"".join(compressed)) + inflater.flush()
+    except zlib.error as error:
+        raise ValueError("logo.png has invalid IDAT data") from error
+    if not inflater.eof or inflater.unused_data or inflater.unconsumed_tail:
+        raise ValueError("logo.png has invalid IDAT data")
+    if len(raw) != expected:
+        raise ValueError("logo.png image data does not match IHDR")
+    _check_png_filters(raw, info)
+    return info
 
 
-def generate(root):
+def validate_png(png):
+    """Require a well-formed non-interlaced 512x512 8-bit RGBA PNG; ancillary chunks are allowed."""
+    png_info(png)
+
+
+def scale_source(source):
+    """Return a 512x512 8-bit RGBA PNG made from any image; a non-square image is centred on transparency."""
+    try:
+        from PIL import Image
+    except ImportError:
+        raise ValueError("--from-source needs Pillow: python3 -m pip install pillow")
+    source = Path(source)
+    if not source.is_file():
+        raise ValueError("missing source image: " + str(source))
+    with Image.open(source) as image:
+        image.load()
+        image = image.convert("RGBA")
+    if image.size != (ICON_SIZE, ICON_SIZE):
+        scale = ICON_SIZE / max(image.size)
+        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        image = image.resize(size, Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
+        canvas.paste(image, ((ICON_SIZE - image.width) // 2, (ICON_SIZE - image.height) // 2))
+        image = canvas
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    png = buffer.getvalue()
+    validate_png(png)
+    return png
+
+
+def render_svg(png):
+    """Build the canonical 64x64 SVG whose single data URI is the byte-identical PNG."""
+    return (SVG_HEADER + base64.b64encode(png).decode("ascii") + SVG_FOOTER).encode("utf-8")
+
+
+def generate(root, check=False, from_source=None):
+    """Derive assets/logo.svg and copy logo.png/logo.svg into the component's Resources folder."""
     root = Path(root)
     config = json.loads((root / "template.json").read_text())
+    source = root / "assets"
     directory = root / "component" / config["repository"] / "Resources"
-    targets = [directory / "logo.png", directory / "logo.svg"]
-    existing = [str(path) for path in targets if path.exists()]
-    if existing:
-        raise ValueError("refusing to overwrite existing icons: " + ", ".join(existing))
-    source = (root / "assets" / "icon-source.svg").read_bytes()
-    png = render(source)
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewport-fill-opacity="0">\n'
-           '  <image x="0" y="0" width="64" height="64" xlink:href="data:image/png;base64,'
-           + base64.b64encode(png).decode("ascii") + '"/>\n</svg>\n').encode("ascii")
-    directory.mkdir(parents=True, exist_ok=True)
-    for path, content in zip(targets, (png, svg)):
-        with open(path, "xb") as handle:
-            handle.write(content)
+    if from_source is not None:
+        if check:
+            raise ValueError("--from-source cannot be combined with --check")
+        logo = source / "logo.png"
+        if logo.is_symlink():
+            raise ValueError("icon destination must not be a symlink: " + str(logo))
+        logo.write_bytes(scale_source(from_source))
+    png = (source / "logo.png").read_bytes()
+    validate_png(png)
+    svg = render_svg(png)
+    for path, content in ((source / "logo.svg", svg), (directory / "logo.png", png), (directory / "logo.svg", svg)):
+        if path.is_symlink():
+            raise ValueError("icon destination must not be a symlink: " + str(path))
+        if check:
+            if not path.is_file() or path.read_bytes() != content:
+                raise ValueError("generated icon is missing or stale: " + str(path))
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    return directory
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--check", action="store_true",
+                        help="verify the generated SVG/Resources match assets/logo.png without writing")
+    parser.add_argument("--from-source", nargs="?", const="", metavar="IMAGE", type=str,
+                        help="first scale IMAGE (default: assets/logo-source.png) into the 512x512 RGBA "
+                             "assets/logo.png; needs Pillow")
     args = parser.parse_args()
+    from_source = args.from_source
+    if from_source == "":
+        from_source = Path(args.root) / "assets" / "logo-source.png"
     try:
-        generate(args.root)
-    except (ValueError, OSError, ET.ParseError) as error:
+        generate(args.root, args.check, from_source)
+    except (ValueError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

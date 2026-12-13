@@ -162,8 +162,9 @@ Update these surfaces together, preserving reusable infrastructure:
 7. Compiler-generated `Resources/en.lproj/syntaxEN.json`: regenerate through the
    actual compiler and verify the new class appears; never retain stale Greeting
    completion metadata.
-8. Redistribution notices under `component/<name>/Resources/licenses/`, and the
-   committed `Resources/logo.png`/`logo.svg` only if the feature requires new artwork.
+8. Redistribution notices under `component/<name>/Resources/licenses/`, and a new
+   `assets/logo.png` (the Resources icons are derived from it) only if the feature
+   requires new artwork.
 
 Keep `_CLI`, `_Process` and `_CaptureError` generic. Feature validators and
 algorithms belong in feature classes/CLI, not the process adapter. Add exact
@@ -287,7 +288,7 @@ waive redistribution notices or licensing for the IDE/Server/merged applications
 
 ```sh
 python3 -m unittest discover -s tests -v
-python3 scripts/validate_icons.py
+python3 scripts/generate_icons.py --check
 python3 scripts/build_cli.py --root . --target macos-arm64
 ```
 
@@ -606,14 +607,16 @@ cross-build or optional skipped workflow as passed.
 
 ## 8. Icons, licensing and optional signing
 
-The committed `component/<name>/Resources/logo.png` and `logo.svg` are the
-**source of truth** and may be hand-made custom artwork; they are not required
-to match any generator output. `python3 scripts/validate_icons.py` (CI and
-`accept_local.py`) only checks that `logo.png` is a well-formed non-interlaced
-512x512 8-bit RGBA PNG and `logo.svg` is well-formed SVG XML. `scripts/generate_icons.py`
-is an optional bootstrap that rasterizes `assets/icon-source.svg` into starter
-icons only when both are missing; it refuses to overwrite existing icons. Never
-rename SVG to PNG.
+`assets/logo.png` is the **source of truth** for the component icon and must be
+a non-interlaced 512x512 8-bit RGBA PNG; `assets/logo-source.png` keeps the
+full-size artwork. `scripts/generate_icons.py` copies `assets/logo.png`
+byte-identical into `component/<name>/Resources/logo.png` and embeds it in the
+64x64 `assets/logo.svg` and `Resources/logo.svg`; never edit the Resources icons
+by hand. The Icons workflow regenerates them when `assets/logo.png` changes, and
+`python3 scripts/generate_icons.py --check` (CI and `accept_local.py`) fails on
+missing or stale copies. To make `assets/logo.png` from new artwork, run
+`python3 scripts/generate_icons.py --from-source` (scales `assets/logo-source.png`,
+or a given image, with Pillow). Never rename SVG to PNG.
 
 The scaffold is MIT; retain its copyright/license. Review all bundled tools,
 static libraries and language runtimes separately and include required notices

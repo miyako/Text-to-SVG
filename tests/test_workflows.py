@@ -13,8 +13,8 @@ SECRETS = (
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_only_ci_and_publish_exist(self):
-        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), ["ci.yml", "publish.yml"])
+    def test_only_ci_icons_and_publish_exist(self):
+        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), ["ci.yml", "icons.yml", "publish.yml"])
 
     def test_ci_is_secret_free_and_never_publishes(self):
         ci = (WORKFLOWS / "ci.yml").read_text()
