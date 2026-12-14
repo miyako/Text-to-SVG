@@ -24,6 +24,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
       artifact-digest: ${{ steps.unsigned.outputs.artifact-digest }}
+      manifest-artifact-id: ${{ steps.manifest.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -46,6 +47,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+      - name: Upload the unsigned build manifest
+        id: manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/windows-x64/build-manifest.json
+          if-no-files-found: error
+          retention-days: 1
 
   sign:
     name: Sign through the central service
@@ -138,8 +148,23 @@ jobs:
           path: windows-signed
           merge-multiple: true
 
+      - name: Download the unsigned executable
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.1.8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: build/windows-x64
+          merge-multiple: true
+
+      - name: Download the unsigned build manifest
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.1.8
+        with:
+          artifact-ids: ${{ needs.build.outputs.manifest-artifact-id }}
+          path: build/windows-x64
+          merge-multiple: true
+
       - name: Verify signed bytes, signature evidence and unsigned binding
         env:
+          MANIFEST_ARTIFACT_ID: ${{ needs.build.outputs.manifest-artifact-id }}
           UNSIGNED_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
         run: >-
           python scripts/windows_signing.py verify-artifact
