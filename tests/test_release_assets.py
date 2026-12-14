@@ -19,9 +19,9 @@ class ReleaseAssetsTests(HostedFixture, unittest.TestCase):
         self.evidence = self.archive.with_suffix(".acceptance.json")
         self.tag = self.config["version"]
 
-    def verify(self, signing=True):
+    def verify(self, signing=True, require=False):
         return assets.verify_assets(self.root, "miyako/" + self.name,
-                                    self.config["version"], SHA, signing)
+                                    self.config["version"], SHA, signing, require)
 
     def save_report(self, report):
         self.evidence.write_text(json.dumps(report))
@@ -114,6 +114,28 @@ class ReleaseAssetsTests(HostedFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(signing=False)
         self.verify()
+
+    def test_windows_signing_rechecks_final_package_bytes(self):
+        details = {"path": "Resources/bin/Windows/" + self.cli + ".exe",
+                   "sha256": "e" * 64, "subject": "Text-to-SVG"}
+        report = copy.deepcopy(self.report)
+        report["require_windows_signing"] = True
+        report["steps"]["windows_signing"] = {"status": "passed", "details": details}
+        self.save_report(report)
+        with patch.object(assets.windows_signing, "check_package",
+                          return_value=details) as check:
+            self.verify(require=True)
+            check.assert_called_once_with(self.root, self.config, self.archive)
+        mismatch = {**details, "sha256": "f" * 64}
+        with patch.object(assets.windows_signing, "check_package", return_value=mismatch):
+            with self.assertRaisesRegex(ValueError, "windows signing"):
+                self.verify(require=True)
+        missing = copy.deepcopy(report)
+        del missing["steps"]["windows_signing"]
+        self.save_report(missing)
+        with patch.object(assets.windows_signing, "check_package", return_value=details):
+            with self.assertRaisesRegex(ValueError, "windows_signing"):
+                self.verify(require=True)
 
     def test_notary_status_staple_origin_provenance_and_signed_file_guards(self):
         mutations = [

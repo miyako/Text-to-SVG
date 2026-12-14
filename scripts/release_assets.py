@@ -224,7 +224,7 @@ def verify_signed_payload(root, config, component, expected_team=None):
 
 
 def verify_assets(root, repository, tag, revision, apple_signing=False,
-                  windows_signing=False):
+                  require_windows_signing=False):
     root = regular(root, directory=True).resolve()
     config = load_config(root, initialized=True, repository=repository, tag=tag)
     if not digest(revision, 40) or commit(root) != revision:
@@ -236,7 +236,7 @@ def verify_assets(root, repository, tag, revision, apple_signing=False,
             or report.get("release_ready") is not False or report.get("scope") != "hosted"
             or report.get("commit") != revision or report.get("configuration") != config
             or report.get("require_apple_signing") is not apple_signing
-            or report.get("require_windows_signing") is not windows_signing):
+            or report.get("require_windows_signing") is not require_windows_signing):
         raise ValueError("acceptance evidence must identify the exact completed release inputs and policy")
     steps = report.get("steps")
     if not isinstance(steps, dict):
@@ -279,8 +279,9 @@ def verify_assets(root, repository, tag, revision, apple_signing=False,
             or not tool["version"].strip() or not digest(tool.get("binary_sha256"))):
         raise ValueError("tool4d identity is required")
     expected = ["dist/" + config["repository"] + ".zip"]
-    if windows_signing:
-        if passed("windows_signing") != windows_signing.check_package(root, config):
+    if require_windows_signing:
+        if passed("windows_signing") != windows_signing.check_package(
+                root, config, root / expected[0]):
             raise ValueError("windows signing evidence differs from the final package bytes")
     if apple_signing:
         passed("signing")
