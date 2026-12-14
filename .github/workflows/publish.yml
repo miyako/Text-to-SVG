@@ -193,6 +193,13 @@ jobs:
             dist/*.acceptance.json
           if-no-files-found: error
           retention-days: 30
+      - name: Retain the accepted Windows signing evidence for release re-verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signing-evidence
+          path: build/windows-x64/windows-signing-evidence.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Retain redacted diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -228,6 +235,10 @@ jobs:
         with:
           name: compiled-release
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-signing-evidence
+          path: build/windows-x64
       - name: Create tag and GitHub release with the signed ZIP and DMG
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,4 +246,5 @@ jobs:
           RELEASE_SHA: ${{ needs.version.outputs.sha }}
         run: >-
           python scripts/release_assets.py --repository "$GITHUB_REPOSITORY"
-          --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --require-apple-signing --publish
+          --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --require-apple-signing
+          --require-windows-signing --publish

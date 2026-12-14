@@ -50,7 +50,8 @@ class WorkflowTests(unittest.TestCase):
         order = ["bump_version.py --mode \"$MODE\" --write", "git push origin HEAD:main",
                  "uses: ./.github/workflows/ci.yml", "accept_hosted.py",
                  "--require-apple-signing", "name: compiled-release",
-                 "--require-apple-signing --publish"]
+                 "name: windows-signing-evidence\n          path: build/windows-x64\n",
+                 "--require-apple-signing\n          --require-windows-signing --publish"]
         positions = [publish.index(item) for item in order]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("github.ref != 'refs/heads/main'", publish)

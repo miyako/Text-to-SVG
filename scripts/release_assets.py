@@ -386,8 +386,9 @@ def main():
             for asset in verify_assets(args.root, args.repository, args.tag, args.sha,
                                        args.require_apple_signing, args.require_windows_signing):
                 print(asset)
-    except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile):
-        parser.exit(2, "release asset verification/publication failed\n")
+    except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        parser.exit(2, "release asset verification/publication failed: "
+                    + type(error).__name__ + ": " + str(error) + "\n")
 
 
 if __name__ == "__main__":
