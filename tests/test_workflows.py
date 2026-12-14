@@ -10,11 +10,15 @@ SECRETS = (
     "KEYCHAIN_PASSWORD", "NOTARYTOOL_APPLE_ID", "NOTARYTOOL_PASSWORD",
     "NOTARYTOOL_TEAM_ID",
 )
+CENTRAL_SIGNING_REF = ("miyako/4d-windows-signing/.github/workflows/sign-windows.yml"
+                       "@64b109de5473650452815bffe045dc2006abfaf4")
+WINDOWS_IDENTITY = ("miyako/Text-to-SVG", "1445137056", "1725068")
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_only_ci_icons_and_publish_exist(self):
-        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), ["ci.yml", "icons.yml", "publish.yml"])
+    def test_only_ci_icons_publish_and_windows_signing_exist(self):
+        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()),
+                         ["ci.yml", "icons.yml", "publish.yml", "windows-signing.yml"])
 
     def test_ci_is_secret_free_and_never_publishes(self):
         ci = (WORKFLOWS / "ci.yml").read_text()
@@ -69,6 +73,33 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", build)
         self.assertNotIn("secrets.", release)
         self.assertIn("contents: write", release)
+
+    def test_windows_signing_canary_is_dispatch_only_and_secret_free(self):
+        canary = (WORKFLOWS / "windows-signing.yml").read_text()
+        self.assertIn("name: Windows signing canary\n", canary)
+        self.assertIn("on:\n  workflow_dispatch:\n", canary)
+        self.assertIn("permissions: {}", canary)
+        self.assertNotIn("secrets.", canary)
+        self.assertNotIn("contents: write", canary)
+        self.assertIn(CENTRAL_SIGNING_REF, canary)
+        self.assertIn("id-token: write", canary)
+        self.assertIn("cancel-in-progress: false", canary)
+        for value in WINDOWS_IDENTITY:
+            self.assertIn(f"'{value}'", canary)
+        self.assertIn("github.ref == 'refs/heads/main'", canary)
+        self.assertIn("path: build/windows-x64/text-to-svg.exe", canary)
+        self.assertIn("windows_signing.py verify-artifact", canary)
+
+    def test_publish_signs_windows_through_the_same_pinned_service(self):
+        publish = (WORKFLOWS / "publish.yml").read_text()
+        self.assertIn("windows_signing.py stage", publish)
+        self.assertIn("--require-windows-signing", publish)
+        self.assertEqual(publish.count(CENTRAL_SIGNING_REF), 1)
+        self.assertIn("id-token: write", publish)
+        self.assertIn("sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4", publish)
+        self.assertIn("needs: [version, native, stage-windows, sign-windows]", publish)
+        self.assertIn("sign-windows.outputs.signed-artifact-id", publish)
+        self.assertNotIn("secrets.", publish[publish.index("\n  sign-windows:"):publish.index("\n  build:")])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from build_provenance import commit, sha256, source_digest
 from ci_config import ROOT, SEMVER, TARGETS, load_config, release_tag_matches
 from sign_release import submission_uuid
 from test_4d import _read_json, validate_status
+import windows_signing
 
 # Adapted from miyako/4d-component-template (MIT), immutable revision
 # 96da0b4a0f628536b906855a03f2a54ec6cdb002.
@@ -222,7 +223,8 @@ def verify_signed_payload(root, config, component, expected_team=None):
     return {"team": team, "signedFiles": entries}
 
 
-def verify_assets(root, repository, tag, revision, apple_signing=False):
+def verify_assets(root, repository, tag, revision, apple_signing=False,
+                  windows_signing=False):
     root = regular(root, directory=True).resolve()
     config = load_config(root, initialized=True, repository=repository, tag=tag)
     if not digest(revision, 40) or commit(root) != revision:
@@ -233,7 +235,8 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
             or report.get("finished") is not True or report.get("result") != "partial"
             or report.get("release_ready") is not False or report.get("scope") != "hosted"
             or report.get("commit") != revision or report.get("configuration") != config
-            or report.get("require_apple_signing") is not apple_signing):
+            or report.get("require_apple_signing") is not apple_signing
+            or report.get("require_windows_signing") is not windows_signing):
         raise ValueError("acceptance evidence must identify the exact completed release inputs and policy")
     steps = report.get("steps")
     if not isinstance(steps, dict):
@@ -276,6 +279,9 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
             or not tool["version"].strip() or not digest(tool.get("binary_sha256"))):
         raise ValueError("tool4d identity is required")
     expected = ["dist/" + config["repository"] + ".zip"]
+    if windows_signing:
+        if passed("windows_signing") != windows_signing.check_package(root, config):
+            raise ValueError("windows signing evidence differs from the final package bytes")
     if apple_signing:
         passed("signing")
         passed("signing_proof")
@@ -331,10 +337,10 @@ def verify_assets(root, repository, tag, revision, apple_signing=False):
     return [*paths, evidence]
 
 
-def publish(root, repository, tag, revision, apple_signing=False):
+def publish(root, repository, tag, revision, apple_signing=False, windows_signing=False):
     if not isinstance(tag, str) or not re.fullmatch(SEMVER, tag, flags=re.ASCII):
         raise ValueError("new release tags are bare <SemVer> without a v prefix")
-    assets = verify_assets(root, repository, tag, revision, apple_signing)
+    assets = verify_assets(root, repository, tag, revision, apple_signing, windows_signing)
     remote = subprocess.run(["git", "ls-remote", "--tags", "origin", "refs/tags/" + tag],
                             cwd=root, check=True, capture_output=True, text=True, timeout=60)
     if remote.stdout.strip():
@@ -348,8 +354,12 @@ def publish(root, repository, tag, revision, apple_signing=False):
         "Compiled component; the exact final ZIP passed compiled-host acceptance on macOS 15 ARM64. "
         + ("Developer ID signed macOS code; notarized, stapled DMG. ZIP copied from the final mounted DMG. "
            if apple_signing else "Unsigned package. ")
+        + ("Windows Authenticode signature verified through the central signing service. "
+           if windows_signing else "")
         + "Adjacent evidence binds final bytes, source, native CLI manifests and host reports. "
-        "Native Intel/Windows 4D loading and Windows Authenticode are `not_run`.")
+        + ("Native Intel/Windows 4D loading and released installation are `not_run`."
+           if windows_signing else
+           "Native Intel/Windows 4D loading and Windows Authenticode are `not_run`."))
     subprocess.run(["gh", "release", "create", tag, *(str(path) for path in assets),
                     "--repo", repository, "--target", revision, "--latest",
                     "--title", tag, "--notes", notes],
@@ -363,15 +373,17 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--require-apple-signing", action="store_true")
+    parser.add_argument("--require-windows-signing", action="store_true")
     parser.add_argument("--publish", action="store_true",
                         help="create the bare tag and GitHub release from verified assets; default only verifies")
     args = parser.parse_args()
     try:
         if args.publish:
-            publish(args.root, args.repository, args.tag, args.sha, args.require_apple_signing)
+            publish(args.root, args.repository, args.tag, args.sha,
+                    args.require_apple_signing, args.require_windows_signing)
         else:
             for asset in verify_assets(args.root, args.repository, args.tag, args.sha,
-                                       args.require_apple_signing):
+                                       args.require_apple_signing, args.require_windows_signing):
                 print(asset)
     except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile):
         parser.exit(2, "release asset verification/publication failed\n")

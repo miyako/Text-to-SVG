@@ -255,9 +255,15 @@ Publish then:
 3. On macOS 15 (`scripts/accept_hosted.py`): assembles Resources, runs the source
    host, compiles with the pinned free tool4d, host-tests the unsigned compiled
    ZIP, codesigns and notarizes it, and host-tests the exact signed ZIP.
-4. Creates the bare tag `X.Y.Z` (never `v`-prefixed) and a GitHub release named
+4. Authenticode-signs the Windows x64 CLI (`text-to-svg.exe`) through the pinned
+   central signing service (`miyako/4d-windows-signing`): the exact CI-built
+   bytes are staged, signed via the service's OIDC-authorized reusable workflow,
+   and the returned evidence binds original and signed SHA256 digests to the
+   CLI build manifest before the signed bytes replace the unsigned executable.
+5. Creates the bare tag `X.Y.Z` (never `v`-prefixed) and a GitHub release named
    `X.Y.Z` with `Text-to-SVG.zip`, `Text-to-SVG.dmg`, `Text-to-SVG-signing.json`
-   and `Text-to-SVG.acceptance.json`.
+   and `Text-to-SVG.acceptance.json`. The released ZIP ships the centrally
+   signed Windows executable with its `.signing-evidence.json` sidecar.
 
 A failed run can simply be re-run: the version files already match, so nothing
 new is committed, and no tag is created until every check has passed.
@@ -281,7 +287,31 @@ checked with `codesign --check-notarization -R=notarized`, and the DMG must pass
 Gatekeeper's open assessment. The dependency-manager ZIP is produced from the
 mounted, stapled DMG (**ZIP files cannot be stapled**). `release_assets.py`
 re-verifies every delivered byte against the adjacent evidence before release.
-Native Intel/Windows 4D loading and Windows Authenticode remain `not_run`.
+Native Intel/Windows 4D loading remains `not_run`; Windows Authenticode signing
+is now verified (see below).
+
+### Central Windows Authenticode signing
+
+Windows executables are signed by the central service at
+`miyako/4d-windows-signing` ([policy](https://github.com/miyako/4d-windows-signing/blob/main/policy/signing-policy.json)),
+which owns the Azure Trusted Signing account and profile. Callers invoke its
+`sign-windows.yml` reusable workflow pinned to an exact commit; Azure federated
+credentials trust only that pinned `job_workflow_ref`, so the pin and the
+cloud-side federated identity credential must change together. The service
+checks each caller against an allowlist that records the repository, its
+repository/owner IDs, the caller workflow ref, ref, event, exact signed files
+and the OIDC subject — anything outside the policy fails closed. Evidence
+(`evidence.json`) returned with the signed bytes records both digests, the
+signature subject, timestamping and the policy revision; `windows_signing.py`
+validates it strictly and refuses any byte mismatch.
+
+`.github/workflows/windows-signing.yml` is a manual canary: it builds the
+unsigned Windows CLI from `main`, sends it through the same pinned service, and
+verifies the signed artifact and evidence against every identity field (run,
+commit, artifact digests) — proving the enrolled signing path works between
+releases. Publish uses the identical pinned service, so the released
+`Resources/bin/Windows/text-to-svg.exe` is the centrally signed bytes, bound to
+the CI build manifest by `windows_signing.py` before packaging.
 
 ## Licensing
 

@@ -17,19 +17,22 @@ from package_component import package, unpack_for_test, validate_compile
 from release_assets import (asset_record, check_compile, digest, regular, verify_signing_proof,
                             verify_signed_payload)
 from test_4d import _read_json, test_4d, validate_status
+import windows_signing
 
 # Adapted from miyako/4d-component-template (MIT), immutable revision
 # 96da0b4a0f628536b906855a03f2a54ec6cdb002; no feature fixtures are imported.
 
 
-def accept(root, repository, tool4d, tag=None, require_apple_signing=False):
+def accept(root, repository, tool4d, tag=None, require_apple_signing=False,
+           require_windows_signing=False):
     root = Path(root).absolute()
     regular(root, directory=True)
     root = root.resolve()
     output = root / "build/hosted-acceptance.json"
     regular(output, missing=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    names = [*("cli_test_" + target for target in TARGETS), "assembly", "dependencies",
+    names = [*("cli_test_" + target for target in TARGETS), "windows_signing", "assembly",
+             "dependencies",
              "source_host", "compile", "package", "unsigned_compiled_host", "signing",
              "signing_proof", "apple_signatures", "compiled_host",
              "integrity", "native_intel_4d", "windows_4d", "release_download"]
@@ -64,6 +67,7 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False):
         report["configuration"] = config
         signing = bool(require_apple_signing)
         report["require_apple_signing"] = signing
+        report["require_windows_signing"] = bool(require_windows_signing)
         revision = report["commit"]
         if not digest(revision, 40):
             raise ValueError("hosted acceptance requires a source commit")
@@ -94,6 +98,20 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False):
                     raise ValueError("native CLI execution is required: " + target)
                 return manifest
             step("cli_test_" + target, native)
+
+        def windows_signing_step():
+            details = windows_signing.require_staged(root, config, repository=repository,
+                                                     revision=revision)
+            assembled = (root / "component" / config["repository"] / "Resources" / "bin"
+                         / "Windows" / (config["cli"] + ".exe"))
+            if assembled.is_file():
+                evidence = windows_signing.load(root, config)
+                file = windows_signing.validate(evidence, config, repository)
+                if sha256(assembled) != file["signed_sha256"].lower():
+                    raise ValueError("assembled Windows executable is not the evidenced signed bytes")
+            return details
+        if require_windows_signing or windows_signing.evidence_path(root, config).exists():
+            step("windows_signing", windows_signing_step)
         step("assembly", lambda: assemble(root))
         component = root / "component" / config["repository"]
 
@@ -197,9 +215,11 @@ def main():
     parser.add_argument("--tool4d", type=Path, required=True)
     parser.add_argument("--tag", help="version identity only; no tag is created here")
     parser.add_argument("--require-apple-signing", action="store_true")
+    parser.add_argument("--require-windows-signing", action="store_true")
     args = parser.parse_args()
     try:
-        report = accept(args.root, args.repository, args.tool4d, args.tag, args.require_apple_signing)
+        report = accept(args.root, args.repository, args.tool4d, args.tag,
+                        args.require_apple_signing, args.require_windows_signing)
     except (ValueError, OSError):
         parser.exit(2, "hosted acceptance failed; see build/hosted-acceptance.json\n")
     print(json.dumps({key: report[key] for key in

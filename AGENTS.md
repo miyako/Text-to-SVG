@@ -471,10 +471,12 @@ of the approved public `package.json.tool` pin, not required secrets.
 
 ### CI and the single Publish workflow
 
-There are exactly two workflows. **CI** (`ci.yml`) validates pushes and pull
+There are exactly three workflows. **CI** (`ci.yml`) validates pushes and pull
 requests; **Actions → CI → Run workflow** with `run_4d=true` (or the Actions
 variable `FOURD_ENABLED=true`) adds build-only source/compiled-package 4D host
-checks. CLI-only green is not compiled-host green.
+checks. **Windows signing canary** (`windows-signing.yml`) is a manual
+`workflow_dispatch` that proves the enrolled central signing path between
+releases. CLI-only green is not compiled-host green.
 
 **Publish** (`publish.yml`) is the only release workflow:
 **Actions → Publish → Run workflow → choose `patch` / `minor` / `major`** on
@@ -488,11 +490,20 @@ checks. CLI-only green is not compiled-host green.
    to `main`;
 2. reuses CI through `workflow_call` to build/test all three native CLIs from
    that commit;
-3. runs `scripts/accept_hosted.py --require-apple-signing` on macOS 15: assembly,
-   source host, compilation, unsigned compiled host, codesign + notarization,
-   final signed compiled host;
-4. creates the bare tag `X.Y.Z` (never `v`-prefixed) and the GitHub release
-   `X.Y.Z` with the signed ZIP/DMG and evidence via `release_assets.py --publish`.
+3. stages the exact CI-built Windows CLI (whose build manifest binds the
+   unsigned bytes), Authenticode-signs it through the pinned central
+   `miyako/4d-windows-signing` reusable workflow (job allowlist + OIDC, no
+   repository secret), and binds the returned evidence to the CLI manifest
+   before staging the signed bytes (`scripts/windows_signing.py`);
+4. runs `scripts/accept_hosted.py --require-apple-signing
+   --require-windows-signing` on macOS 15: assembly (which ships the signed
+   executable plus its `.signing-evidence.json` sidecar), source host,
+   compilation, unsigned compiled host, codesign + notarization, final signed
+   compiled host;
+5. creates the bare tag `X.Y.Z` (never `v`-prefixed) and the GitHub release
+   `X.Y.Z` with the signed ZIP/DMG and evidence via `release_assets.py
+   --publish`, after re-verifying the ZIP's signed Windows executable against
+   its package evidence.
 
 Signing secrets reach only the macOS build job; only the final release job has
 `contents: write`. A failed run is safely re-runnable: the version commit is a
@@ -676,6 +687,29 @@ YAML, logs, package metadata or a PR.
 Keep public compiler pins/hosted opt-in under package metadata and Actions
 **Variables**, not Secrets. GitHub supplies the restricted publish job's
 `GITHUB_TOKEN`; no additional personal-token secret is needed.
+
+### Central Windows Authenticode signing
+
+Windows executables are signed by the central service in
+`miyako/4d-windows-signing`, which owns the Azure Trusted Signing account and
+publisher profile. Its `sign-windows.yml` reusable workflow is called with an
+exact commit pin; Azure federated identity credentials trust only that pinned
+`job_workflow_ref`, so changing the pin requires a coordinated cloud-side FIC
+update. The service enforces an allowlist (`policy/signing-policy.json`) of
+repository, repository/owner IDs, caller workflow ref, ref, event, exact signed
+files and the observed OIDC subject; unlisted callers fail closed. It returns
+the signed bytes plus `evidence.json` binding original and signed SHA256
+digests, the signature subject, timestamping and policy revision.
+
+Text-to-SVG consumes this via `scripts/windows_signing.py`, which fails closed
+on every identity or byte mismatch and stages the signed executable only after
+`build_provenance` re-verifies the unsigned CLI build manifest. The signed
+bytes are staged with the evidence into `build/windows-x64/`, assembly ships
+both into `Resources/bin/Windows/`, and packaging checks the exact ZIP bytes
+against the same evidence. `windows-signing.yml` is the manual canary that
+exercises the identical enrolled path between releases. Native Windows **4D
+loading** remains a separate, unverified platform check: a valid Authenticode
+signature is not runtime acceptance.
 
 ## Official convention references
 

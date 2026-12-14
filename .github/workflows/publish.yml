@@ -64,12 +64,66 @@ jobs:
     with:
       ref: ${{ needs.version.outputs.sha }}
 
-  build:
+  stage-windows:
+    name: Stage the built unsigned Windows executable
     needs: [version, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      unsigned-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      unsigned-artifact-digest: ${{ steps.unsigned.outputs.artifact-digest }}
+    steps:
+      - name: Download the CI-built Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cli-windows-x64
+          path: unsigned-input
+      - name: Verify the built executable against its build manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          directory = Path("unsigned-input")
+          executable = directory / "text-to-svg.exe"
+          manifest = json.loads((directory / "build-manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("binary_sha256") != hashlib.sha256(executable.read_bytes()).hexdigest():
+              raise SystemExit("CI Windows executable differs from its build manifest")
+          print("CI build manifest binds the exact unsigned executable:", manifest["binary_sha256"])
+          PY
+      - name: Upload the exact unsigned executable
+        id: unsigned
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unsigned-input/text-to-svg.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  sign-windows:
+    name: Sign the Windows executable through the central service
+    needs: [version, native, stage-windows]
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: miyako/4d-windows-signing/.github/workflows/sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4
+    with:
+      unsigned-artifact-id: ${{ needs.stage-windows.outputs.unsigned-artifact-id }}
+      unsigned-artifact-digest: ${{ needs.stage-windows.outputs.unsigned-artifact-digest }}
+
+  build:
+    needs: [version, native, stage-windows, sign-windows]
     runs-on: macos-15
     env:
       RELEASE_SHA: ${{ needs.version.outputs.sha }}
       RELEASE_TAG: ${{ needs.version.outputs.version }}
+      UNSIGNED_ARTIFACT_ID: ${{ needs.stage-windows.outputs.unsigned-artifact-id }}
+      UNSIGNED_ARTIFACT_DIGEST: ${{ needs.stage-windows.outputs.unsigned-artifact-digest }}
+      CALLER_WORKFLOW_REF: miyako/Text-to-SVG/.github/workflows/publish.yml@refs/heads/main
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,6 +145,25 @@ jobs:
         with:
           name: cli-windows-x64
           path: build/windows-x64
+      - name: Download the centrally signed Windows artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.1.8
+        with:
+          artifact-ids: ${{ needs.sign-windows.outputs.signed-artifact-id }}
+          path: windows-signed
+          merge-multiple: true
+      - name: Verify evidence and stage the signed Windows executable
+        run: >-
+          python scripts/windows_signing.py stage
+          --repository "$GITHUB_REPOSITORY"
+          --artifact-dir windows-signed
+          --unsigned-artifact-digest "$UNSIGNED_ARTIFACT_DIGEST"
+          --repository-id "1445137056"
+          --owner-id "1725068"
+          --caller-workflow-ref "$CALLER_WORKFLOW_REF"
+          --commit "$RELEASE_SHA"
+          --run-id "$GITHUB_RUN_ID"
+          --run-attempt "$GITHUB_RUN_ATTEMPT"
+          --unsigned-artifact-id "$UNSIGNED_ARTIFACT_ID"
       - name: Download exact checksum-verified free compiler
         run: python scripts/ci_config.py download-tool4d
       - name: Compile, codesign, notarize and host-test the final package
@@ -104,11 +177,12 @@ jobs:
         run: >-
           python scripts/accept_hosted.py --root . --repository "$GITHUB_REPOSITORY"
           --tool4d .tools/tool4d.app/Contents/MacOS/tool4d --tag "$RELEASE_TAG"
-          --require-apple-signing
+          --require-apple-signing --require-windows-signing
       - name: Verify final signed assets
         run: >-
           python scripts/release_assets.py --repository "$GITHUB_REPOSITORY"
           --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --require-apple-signing
+          --require-windows-signing
       - uses: actions/upload-artifact@v4
         with:
           name: compiled-release
