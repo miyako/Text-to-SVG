@@ -153,7 +153,7 @@ class ReleaseAssetsTests(HostedFixture, unittest.TestCase):
             lambda p: p["zip"].update(sha256="e" * 64),
             lambda p: p["signedFiles"].pop(),
             lambda p: p["signedFiles"].append(copy.deepcopy(p["signedFiles"][0])),
-            lambda p: p["signedFiles"][0].update(path="Resources/bin/macOS/../" + self.cli),
+            lambda p: p["signedFiles"][0].update(path="Contents/Resources/bin/macOS/../" + self.cli),
             lambda p: p["signedFiles"][0].update(sha256="e" * 64),
             lambda p: p["signedFiles"][0]["signatures"]["arm64"].update(team="ZZZZ999999"),
             lambda p: p["signedFiles"][0]["signatures"]["arm64"].update(hardenedRuntime=False),

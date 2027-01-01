@@ -45,7 +45,6 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
         run: |
-          python scripts/bump_info_plist.py --mode "$MODE"
           python scripts/bump_version.py --mode "$MODE" --write
       - name: Commit version to main
         id: commit

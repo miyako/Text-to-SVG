@@ -348,7 +348,7 @@ def prepare_payload(root, scratch, config, unsigned):
     """Reproduce the unsigned artifact to bind every archive byte to compilation."""
     mirror = scratch / "inputs"
     mirror.mkdir()
-    for name in ("template.json", "package.json", "LICENSE"):
+    for name in ("template.json", "package.json", "LICENSE", "Info.plist"):
         shutil.copy2(root / name, mirror / name)
     component = root / "component" / config["repository"]
     if component.is_symlink() or component.parent.is_symlink():
@@ -367,15 +367,17 @@ def prepare_payload(root, scratch, config, unsigned):
     payload.mkdir()
     staged = payload / unpacked.name
     shutil.copytree(unpacked, staged)
+    resource_root = staged / "Contents" if (staged / "Contents").is_dir() else staged
     package_component.validate_resources(staged, config["cli"])
     return payload, staged
 
 
 def code_inventory(staged, cli):
-    mac = staged / "Resources/bin/macOS" / cli
+    resource_root = staged / "Contents" if (staged / "Contents").is_dir() else staged
+    mac = resource_root / "Resources/bin/macOS" / cli
     if set(macho_architectures(mac)) != {"arm64", "x86_64"}:
         raise SigningError("CLI must have both arm64 and x86_64 slices")
-    library_root = staged / "Libraries"
+    library_root = resource_root / "Libraries"
     libraries = []
     magic = {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
              b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}
@@ -626,6 +628,7 @@ def sign_release(root=ROOT, env=None, *, require_apple_signing=False):
         cleanup = []
         try:
             payload, staged = prepare_payload(root, scratch, config, unsigned)
+            resource_root = staged / "Contents" if (staged / "Contents").is_dir() else staged
             before = snapshot(staged)
             signed = code_inventory(staged, config["cli"])
             relative_paths = [path.relative_to(staged).as_posix() for path in signed]

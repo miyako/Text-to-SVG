@@ -60,7 +60,7 @@ def signed_archive_files(root, config):
     """Read canonical native payload entries, rejecting aliases and ZIP symlinks."""
     archive = regular(Path(root) / "dist" / (config["repository"] + ".zip"))
     prefix = config["repository"] + ".4dbase/"
-    cli = "Resources/bin/macOS/" + config["cli"]
+    cli = "Contents/Resources/bin/macOS/" + config["cli"]
     result = {}
     seen = set()
     with zipfile.ZipFile(archive) as packed:
@@ -82,12 +82,12 @@ def signed_archive_files(root, config):
                 b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
                 b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
             }
-            if relative == cli or relative.startswith("Libraries/") and (
+            if relative == cli or relative.startswith("Contents/Libraries/") and (
                     macho or Path(relative).suffix in {".dylib", ".so"}):
                 if not content or not macho:
                     raise ValueError("signed CLI/native Library must be a nonempty Mach-O")
                 result[relative] = hashlib.sha256(content).hexdigest()
-    if not {cli, "Libraries/lib4d-arm64.dylib"} <= result.keys():
+    if not {cli, "Contents/Libraries/lib4d-arm64.dylib"} <= result.keys():
         raise ValueError("signed archive requires the configured CLI and native Libraries")
     return result
 
@@ -132,7 +132,7 @@ def verify_signing_proof(root, config, revision, compile_input, unsigned_hash, a
         if entry.get("sha256") != actual[entry["path"]]:
             raise ValueError("signedFiles hash differs from final ZIP")
         slices = entry.get("signatures")
-        architectures = {"x86_64", "arm64"} if entry["path"].startswith("Resources/") else {"arm64"}
+        architectures = {"x86_64", "arm64"} if entry["path"].startswith("Contents/Resources/") else {"arm64"}
         if not isinstance(slices, dict) or set(slices) != architectures:
             raise ValueError("signing proof must verify every native code architecture")
         for architecture, receipt in slices.items():
@@ -189,7 +189,7 @@ def verify_signed_payload(root, config, component, expected_team=None):
             raise ValueError("signed payload realpath/hash differs from final archive")
         subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "--all-architectures", str(path)],
                        capture_output=True, check=True, timeout=60)
-        cli = relative == "Resources/bin/macOS/" + config["cli"]
+        cli = relative == "Contents/Resources/bin/macOS/" + config["cli"]
         architectures = ["x86_64", "arm64"] if cli else ["arm64"]
         if cli:
             subprocess.run(["/usr/bin/lipo", str(path), "-verify_arch", *architectures],
@@ -324,7 +324,7 @@ def verify_assets(root, repository, tag, revision, apple_signing=False,
                 not isinstance(entry, dict) or entry.get("path") not in files
                 or entry.get("sha256") != files[entry["path"]] or entry.get("verified") is not True
                 or entry.get("architectures") != (
-                    ["x86_64", "arm64"] if entry["path"].startswith("Resources/") else ["arm64"])
+                    ["x86_64", "arm64"] if entry["path"].startswith("Contents/Resources/") else ["arm64"])
                 for entry in entries) or len({entry["path"] for entry in entries}) != len(files)):
             raise ValueError("verified signatures differ from final ZIP native file bytes")
         teams = {receipt["team"] for entry in proof["signedFiles"]

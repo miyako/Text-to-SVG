@@ -231,7 +231,7 @@ def check_package(root, config, archive):
     file = validate(evidence, config, os.environ.get("GITHUB_REPOSITORY")
                     or "miyako/" + config["repository"])
     prefix = config["repository"] + ".4dbase/"
-    executable_name = prefix + "Resources/bin/Windows/" + config["cli"] + ".exe"
+    executable_name = prefix + "Contents/Resources/bin/Windows/" + config["cli"] + ".exe"
     evidence_name = executable_name + PACKAGE_EVIDENCE_SUFFIX
     seen = {}
     with zipfile.ZipFile(archive) as packed:

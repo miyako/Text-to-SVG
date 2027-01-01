@@ -63,6 +63,10 @@ class Fixture(unittest.TestCase):
         }
         self.write("template.json", json.dumps(self.config))
         self.write("package.json", json.dumps({"name": "Text-to-SVG", "version": "0.1.0"}))
+        self.write("Info.plist", plistlib.dumps({
+            "CFBundleDisplayName": "Text-to-SVG", "CFBundleName": "Text-to-SVG",
+            "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "0.1.0",
+        }, fmt=plistlib.FMT_XML, sort_keys=False))
         self.write("LICENSE", "MIT synthetic fixture\n")
         self.component = self.root / "component/Text-to-SVG"
         self.write("component/Text-to-SVG/Project/Text-to-SVG.4DProject", "{}")
@@ -167,7 +171,7 @@ class Fixture(unittest.TestCase):
                     mount = Path(args[args.index("-mountpoint") + 1])
                     shutil.copytree(self.payload / "Text-to-SVG.4dbase", mount / "Text-to-SVG.4dbase")
                     if self.mutate_mount:
-                        (mount / "Text-to-SVG.4dbase/Text-to-SVG.4DZ").write_bytes(b"changed")
+                        (mount / "Text-to-SVG.4dbase/Contents/Text-to-SVG.4DZ").write_bytes(b"changed")
                     out = plistlib.dumps({"system-entities": [{"mount-point": str(mount)}]}).decode()
             elif tool == signing.XCRUN:
                 if args[1:3] == ["notarytool", "submit"]:
@@ -178,9 +182,9 @@ class Fixture(unittest.TestCase):
                     tickets = [{"path": "Text-to-SVG.dmg", "arch": None,
                                 "digestAlgorithm": "SHA-256", "cdhash": "c" * 40}]
                     for relative, arches in [
-                        ("Libraries/lib4d-arm64.dylib", ["arm64"]),
-                        ("Libraries/nested/helper", ["arm64"]),
-                        ("Resources/bin/macOS/text-to-svg", ["arm64", "x86_64"]),
+                        ("Contents/Libraries/lib4d-arm64.dylib", ["arm64"]),
+                        ("Contents/Libraries/nested/helper", ["arm64"]),
+                        ("Contents/Resources/bin/macOS/text-to-svg", ["arm64", "x86_64"]),
                     ]:
                         tickets.extend({"path": f"Text-to-SVG.dmg/Text-to-SVG.4dbase/{relative}",
                                         "arch": arch, "digestAlgorithm": "SHA-256", "cdhash": "c" * 40}
@@ -229,7 +233,7 @@ class LifecycleTests(Fixture):
             for item in proof["signedFiles"]:
                 path = "Text-to-SVG.4dbase/" + item["path"]
                 self.assertEqual(signing.hashlib.sha256(archive.read(path)).hexdigest(), item["sha256"])
-            inner = zipfile.ZipFile(io.BytesIO(archive.read("Text-to-SVG.4dbase/Text-to-SVG.4DZ")))
+            inner = zipfile.ZipFile(io.BytesIO(archive.read("Text-to-SVG.4dbase/Contents/Text-to-SVG.4DZ")))
             self.assertFalse(any(name.endswith(".4dm") for name in inner.namelist()))
             self.assertTrue(any(name.endswith("MX64 123") for name in inner.namelist()))
         signing_args = [args for args, _ in self.calls if "--sign" in args]

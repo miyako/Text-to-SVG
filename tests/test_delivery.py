@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import plistlib
 import os
 from pathlib import Path
 import stat
@@ -113,6 +114,12 @@ class DeliveryTests(unittest.TestCase):
         self.write_status()
 
     def write_config(self):
+        (self.root / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleDisplayName": self.config["repository"],
+            "CFBundleName": self.config["repository"],
+            "CFBundleShortVersionString": self.config["version"],
+            "CFBundleVersion": self.config["version"],
+        }, fmt=plistlib.FMT_XML, sort_keys=False))
         (self.root / "template.json").write_text(json.dumps(self.config), encoding="utf-8")
         (self.root / "package.json").write_text(
             json.dumps({"name": self.config["repository"], "version": self.config["version"]}), encoding="utf-8")
@@ -171,9 +178,13 @@ class DeliveryTests(unittest.TestCase):
             archive = self.package(language=language)
             self.assertEqual(archive.name, self.config["repository"] + ".zip")
             with zipfile.ZipFile(archive) as packed:
-                prefix = self.config["repository"] + ".4dbase/"
-                self.assertTrue(all(name.startswith(prefix) for name in packed.namelist()))
+                prefix = self.config["repository"] + ".4dbase/Contents/"
+                root_prefix = self.config["repository"] + ".4dbase/"
+                self.assertTrue(all(name.startswith(root_prefix) for name in packed.namelist()))
                 project_name = prefix + self.config["repository"] + ".4DZ"
+                info = plistlib.loads(packed.read(prefix + "Info.plist"))
+                self.assertEqual(info["CFBundleShortVersionString"], self.config["version"])
+                self.assertEqual(info["CFBundleVersion"], self.config["version"])
                 with zipfile.ZipFile(io.BytesIO(packed.read(project_name))) as project:
                     self.assertIn("Project/" + self.config["repository"] + ".4DProject",
                                   project.namelist())
@@ -349,9 +360,9 @@ class DeliveryTests(unittest.TestCase):
             names = archive.namelist()
             prefix = "example-component.4dbase/"
             self.assertTrue(all(name.startswith(prefix) for name in names))
-            self.assertIn(prefix + "example-component.4DZ", names)
+            self.assertIn(prefix + "Contents/example-component.4DZ", names)
             self.assertFalse(any(name.startswith(prefix + "Project/") for name in names))
-            with zipfile.ZipFile(io.BytesIO(archive.read(prefix + "example-component.4DZ"))) as packed:
+            with zipfile.ZipFile(io.BytesIO(archive.read(prefix + "Contents/example-component.4DZ"))) as packed:
                 inner = packed.namelist()
                 self.assertIn("Project/example-component.4DProject", inner)
                 for directory in ("Project/", "Project/Sources/", "Project/DerivedData/",
@@ -371,11 +382,11 @@ class DeliveryTests(unittest.TestCase):
                                      or "/Methods/" in name or "/Libraries/" in name for name in inner))
                 self.assertTrue(all(entry.date_time == (1980, 1, 1, 0, 0, 0)
                                     for entry in packed.infolist()))
-            self.assertIn(prefix + "Libraries/lib4d-arm64.dylib", names)
-            self.assertIn(prefix + "Documentation/Classes/Example.md", names)
+            self.assertIn(prefix + "Contents/Libraries/lib4d-arm64.dylib", names)
+            self.assertIn(prefix + "Contents/Documentation/Classes/Example.md", names)
             for name in ("logo.png", "logo.svg", "en.lproj/syntaxEN.json"):
-                self.assertIn(prefix + "Resources/" + name, names)
-            self.assertEqual(archive.read(prefix + "Resources/licenses/LICENSE"), b"test license\n")
+                self.assertIn(prefix + "Contents/Resources/" + name, names)
+            self.assertEqual(archive.read(prefix + "Contents/Resources/licenses/LICENSE"), b"test license\n")
             self.assertNotIn(prefix + "LICENSE", names)
             self.assertFalse(any("excluded" in name for name in names))
             for entry in archive.infolist():
@@ -389,10 +400,10 @@ class DeliveryTests(unittest.TestCase):
         archive = self.package()
         component = package_component.unpack_for_test(self.root, archive)
         self.assertEqual(component, self.root / "build" / "release-test" / "example-component.4dbase")
-        self.assertEqual((component / "Resources/bin/macOS/example-cli").read_bytes(), synthetic_universal())
-        self.assertEqual((component / "Resources/bin/macOS/example-cli").stat().st_mode & 0o777, 0o755)
-        self.assertTrue((component / "example-component.4DZ").is_file())
-        self.assertEqual((component / "Libraries/lib4d-arm64.dylib").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((component / "Contents/Resources/bin/macOS/example-cli").read_bytes(), synthetic_universal())
+        self.assertEqual((component / "Contents/Resources/bin/macOS/example-cli").stat().st_mode & 0o777, 0o755)
+        self.assertTrue((component / "Contents/example-component.4DZ").is_file())
+        self.assertEqual((component / "Contents/Libraries/lib4d-arm64.dylib").stat().st_mode & 0o777, 0o755)
         self.assertFalse((component / "Project").exists())
         stale = component / "stale"
         stale.write_text("previous run", encoding="utf-8")
