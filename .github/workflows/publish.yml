@@ -40,11 +40,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Compute next version and update version files
+      - name: Bump version in Info.plist and derive release tag
         id: bump
         env:
           MODE: ${{ inputs.mode }}
-        run: python scripts/bump_version.py --mode "$MODE" --write
+        run: |
+          python scripts/bump_info_plist.py --mode "$MODE"
+          python scripts/bump_version.py --mode "$MODE" --write
       - name: Commit version to main
         id: commit
         env:
