@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import plistlib
 import sys
 
 from ci_config import ROOT, load_config
@@ -57,9 +58,10 @@ def bump(base, mode):
 
 
 def next_version(tags, mode, configured):
-    base = latest(tags)
-    if base is None:
-        base = parse(configured)
+    base = parse(configured)
+    latest_release = latest(tags)
+    if latest_release is not None:
+        base = max(base, latest_release)
     return ".".join(str(part) for part in bump(base, mode))
 
 
@@ -82,6 +84,17 @@ def apply(root, new):
         if text.count(before) != count:
             raise ValueError(f"{name}: expected {count} x {before!r}, found {text.count(before)}")
         changed[name] = text.replace(before, after)
+    info_path = root / "Info.plist"
+    if info_path.exists():
+        before_info = info_path.read_text(encoding="utf-8")
+        info = plistlib.loads(before_info.encode("utf-8"))
+        if (info.get("CFBundleShortVersionString") != old
+                or info.get("CFBundleVersion") != old):
+            raise ValueError("inconsistent version literal in Info.plist")
+        info["CFBundleShortVersionString"] = new
+        info["CFBundleVersion"] = new
+        changed["Info.plist"] = plistlib.dumps(
+            info, fmt=plistlib.FMT_XML, sort_keys=False).decode("utf-8")
     for name, text in changed.items():
         (root / name).write_text(text, encoding="utf-8")
     load_config(root, initialized=True)

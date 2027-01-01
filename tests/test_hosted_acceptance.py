@@ -35,6 +35,7 @@ class HostedFixture:
         self.name, self.cli = self.config["repository"], self.config["cli"]
         self.write("template.json", self.config)
         shutil.copy2(ROOT / "package.json", self.root / "package.json")
+        shutil.copy2(ROOT / "Info.plist", self.root / "Info.plist")
         shutil.copy2(ROOT / "LICENSE", self.root / "LICENSE")
         source = ROOT / "component" / self.name
         project = "component/" + self.name + "/Project/"
@@ -50,7 +51,7 @@ class HostedFixture:
         self.archive = self.root / "dist" / (self.name + ".zip")
         self.host_calls = []
         self.commands = []
-        self.signature_paths = ["Resources/bin/macOS/" + self.cli, "Libraries/lib4d-arm64.dylib"]
+        self.signature_paths = ["Contents/Resources/bin/macOS/" + self.cli, "Contents/Libraries/lib4d-arm64.dylib"]
         self.marker = {
             "success": True, "errors": [],
             "project": str(self.root / project / (self.name + ".4DProject")),
@@ -81,7 +82,8 @@ class HostedFixture:
         with zipfile.ZipFile(self.archive, "w") as packed:
             prefix = self.name + ".4dbase/"
             packed.writestr(prefix, b"")
-            packed.writestr(prefix + self.name + ".4DZ", b"compiled project")
+            packed.writestr(prefix + "Contents/" + self.name + ".4DZ", b"compiled project")
+            packed.writestr(prefix + "Contents/Info.plist", b"plist")
             for index, path in enumerate(self.signature_paths):
                 packed.writestr(prefix + path, b"\xcf\xfa\xed\xfe" + (
                     b"signed" if signed else b"unsigned") + bytes([index]))

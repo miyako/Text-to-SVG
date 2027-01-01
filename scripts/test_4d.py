@@ -240,7 +240,9 @@ def test_4d(root, tool4d, component=None):
         shutil.copytree(source, package, ignore=shutil.ignore_patterns(*ignored))
         platform = "Windows" if os.name == "nt" else "macOS"
         executable_name = config["cli"] + (".exe" if os.name == "nt" else "")
-        native = package / "Resources/bin" / platform / executable_name
+        resource_root = (package / "Contents" if component is not None
+                         and (package / "Contents").is_dir() else package)
+        native = resource_root / "Resources/bin" / platform / executable_name
         if not native.is_file() or native.is_symlink():
             raise ValueError("host test needs the configured native CLI resource")
         executable = host / (_host_path_prefix("renamed executable") + (".exe" if os.name == "nt" else ""))

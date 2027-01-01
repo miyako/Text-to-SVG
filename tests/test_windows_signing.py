@@ -176,7 +176,7 @@ class WindowsSigningTests(HostedFixture, unittest.TestCase):
         evidence_file.write_text(json.dumps(self.evidence, indent=2) + "\n", encoding="utf-8")
         archive = self.root / "dist" / (self.name + ".zip")
         archive.parent.mkdir(exist_ok=True)
-        prefix = self.name + ".4dbase/"
+        prefix = self.name + ".4dbase/Contents/"
         exe_entry = prefix + "Resources/bin/Windows/" + self.cli + ".exe"
         evidence_entry = exe_entry + windows_signing.PACKAGE_EVIDENCE_SUFFIX
 
