@@ -11,6 +11,28 @@ import shutil
 import uuid
 
 
+def _stage_tool4d_runtime(package, repository):
+    """Create the legacy tool4d 20.8 view in a disposable host copy."""
+    contents = package / "Contents"
+    if contents.is_symlink():
+        raise ValueError("host runtime view cannot traverse a Contents symlink")
+    if not contents.is_dir():
+        return
+    archive = contents / (repository + ".4DZ")
+    if not archive.is_file() or archive.is_symlink():
+        raise ValueError("compiled host test is missing its archived .4DZ")
+    for name in ("Resources", "Libraries"):
+        source = contents / name
+        if not source.is_dir() or source.is_symlink():
+            raise ValueError("compiled host test is missing " + name)
+    destinations = [package / archive.name, package / "Resources", package / "Libraries"]
+    if any(path.exists() or path.is_symlink() for path in destinations):
+        raise ValueError("host runtime view already contains legacy payload")
+    shutil.copy2(archive, destinations[0])
+    for name, destination in zip(("Resources", "Libraries"), destinations[1:]):
+        shutil.copytree(contents / name, destination)
+
+
 def _pointer(value, path):
     if not isinstance(path, str) or (path and not path.startswith("/")):
         raise ValueError("contract paths must be JSON pointers")
@@ -238,6 +260,8 @@ def test_4d(root, tool4d, component=None):
         if component is None:
             ignored.append("DerivedData")
         shutil.copytree(source, package, ignore=shutil.ignore_patterns(*ignored))
+        if component is not None:
+            _stage_tool4d_runtime(package, config["repository"])
         platform = "Windows" if os.name == "nt" else "macOS"
         executable_name = config["cli"] + (".exe" if os.name == "nt" else "")
         resource_root = (package / "Contents" if component is not None

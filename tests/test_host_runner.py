@@ -350,6 +350,32 @@ class HostRunnerTests(unittest.TestCase):
         self.assertTrue(self.output.is_file())
         self.assertEqual(list(self.output.parent.glob("4D host *")), [])
 
+    def test_contents_release_gets_tool4d_runtime_view(self):
+        release = self.root / "release.4dbase"
+        contents = release / "Contents"
+        shutil.copytree(self.source, contents)
+        repository = self.config["repository"]
+        (contents / (repository + ".4DZ")).write_bytes(b"compiled")
+        (contents / "Libraries").mkdir()
+        (contents / "Libraries/lib4d-arm64.dylib").write_bytes(b"library")
+
+        def fake(args, **kwargs):
+            request_path = Path(next(arg.split("=", 1)[1] for arg in args
+                                     if arg.startswith("--user-param=")))
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+            package = request_path.parent / "Components" / (repository + ".4dbase")
+            self.assertEqual((package / (repository + ".4DZ")).read_bytes(), b"compiled")
+            self.assertEqual((package / "Contents" / (repository + ".4DZ")).read_bytes(), b"compiled")
+            executable = self.config["cli"] + (".exe" if runner.os.name == "nt" else "")
+            platform = "Windows" if runner.os.name == "nt" else "macOS"
+            self.assertEqual((package / "Resources/bin" / platform / executable).read_bytes(),
+                             b"unit test native resource")
+            self.assertEqual((package / "Libraries/lib4d-arm64.dylib").read_bytes(), b"library")
+            Path(request["status"]).write_text(json.dumps(valid_status(True)), encoding="utf-8")
+
+        with patch.object(runner.subprocess, "run", side_effect=fake):
+            self.assertTrue(self.run_host(release)["compiled"])
+
     def test_missing_output_cannot_reuse_stale_status(self):
         self.output.parent.mkdir()
         self.output.write_text(json.dumps(valid_status()))
