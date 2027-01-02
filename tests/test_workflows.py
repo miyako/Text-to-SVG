@@ -97,6 +97,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--require-windows-signing", publish)
         self.assertIn("SIGNING_CALLER_COMMIT: ${{ github.sha }}", publish)
         self.assertIn('--commit "$SIGNING_CALLER_COMMIT"', publish)
+        self.assertIn("unsigned-run-attempt: ${{ github.run_attempt }}", publish)
+        self.assertIn('--run-attempt "$UNSIGNED_RUN_ATTEMPT"', publish)
         self.assertEqual(publish.count(CENTRAL_SIGNING_REF), 1)
         self.assertIn("id-token: write", publish)
         self.assertIn("sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4", publish)

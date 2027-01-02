@@ -75,6 +75,7 @@ jobs:
     outputs:
       unsigned-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
       unsigned-artifact-digest: ${{ steps.unsigned.outputs.artifact-digest }}
+      unsigned-run-attempt: ${{ github.run_attempt }}
     steps:
       - name: Download the CI-built Windows artifact
         uses: actions/download-artifact@v4
@@ -124,6 +125,7 @@ jobs:
       RELEASE_TAG: ${{ needs.version.outputs.version }}
       UNSIGNED_ARTIFACT_ID: ${{ needs.stage-windows.outputs.unsigned-artifact-id }}
       UNSIGNED_ARTIFACT_DIGEST: ${{ needs.stage-windows.outputs.unsigned-artifact-digest }}
+      UNSIGNED_RUN_ATTEMPT: ${{ needs.stage-windows.outputs.unsigned-run-attempt }}
       CALLER_WORKFLOW_REF: miyako/Text-to-SVG/.github/workflows/publish.yml@refs/heads/main
       SIGNING_CALLER_COMMIT: ${{ github.sha }}
     steps:
@@ -164,7 +166,7 @@ jobs:
           --caller-workflow-ref "$CALLER_WORKFLOW_REF"
           --commit "$SIGNING_CALLER_COMMIT"
           --run-id "$GITHUB_RUN_ID"
-          --run-attempt "$GITHUB_RUN_ATTEMPT"
+          --run-attempt "$UNSIGNED_RUN_ATTEMPT"
           --unsigned-artifact-id "$UNSIGNED_ARTIFACT_ID"
       - name: Download exact checksum-verified free compiler
         run: python scripts/ci_config.py download-tool4d
