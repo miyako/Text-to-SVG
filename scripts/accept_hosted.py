@@ -73,6 +73,9 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False,
             raise ValueError("hosted acceptance requires a source commit")
         if os.environ.get("RELEASE_SHA", revision) != revision:
             raise ValueError("RELEASE_SHA differs from the checked-out source")
+        signing_caller = os.environ.get("SIGNING_CALLER_COMMIT", revision)
+        if not digest(signing_caller, 40):
+            raise ValueError("SIGNING_CALLER_COMMIT must be a full source commit")
         if not release_tag_matches(os.environ.get("RELEASE_TAG", tag or release_tag(config["version"])),
                                    config["version"]):
             raise ValueError("RELEASE_TAG differs from the configured version")
@@ -101,7 +104,8 @@ def accept(root, repository, tool4d, tag=None, require_apple_signing=False,
 
         def windows_signing_step():
             details = windows_signing.require_staged(root, config, repository=repository,
-                                                     revision=revision)
+                                                     revision=revision,
+                                                     caller_commit=signing_caller)
             assembled = (root / "component" / config["repository"] / "Resources" / "bin"
                          / "Windows" / (config["cli"] + ".exe"))
             if assembled.is_file():

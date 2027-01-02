@@ -125,6 +125,7 @@ jobs:
       UNSIGNED_ARTIFACT_ID: ${{ needs.stage-windows.outputs.unsigned-artifact-id }}
       UNSIGNED_ARTIFACT_DIGEST: ${{ needs.stage-windows.outputs.unsigned-artifact-digest }}
       CALLER_WORKFLOW_REF: miyako/Text-to-SVG/.github/workflows/publish.yml@refs/heads/main
+      SIGNING_CALLER_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -161,7 +162,7 @@ jobs:
           --repository-id "1445137056"
           --owner-id "1725068"
           --caller-workflow-ref "$CALLER_WORKFLOW_REF"
-          --commit "$RELEASE_SHA"
+          --commit "$SIGNING_CALLER_COMMIT"
           --run-id "$GITHUB_RUN_ID"
           --run-attempt "$GITHUB_RUN_ATTEMPT"
           --unsigned-artifact-id "$UNSIGNED_ARTIFACT_ID"

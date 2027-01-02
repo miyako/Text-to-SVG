@@ -152,6 +152,27 @@ class WindowsSigningTests(HostedFixture, unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from the release revision"):
                 windows_signing.require_staged(self.root, self.config, repository=REPOSITORY,
                                                revision="b" * 40)
+            with self.assertRaisesRegex(ValueError, "differs from the accepted workflow caller"):
+                windows_signing.require_staged(self.root, self.config, repository=REPOSITORY,
+                                               revision=SHA, caller_commit="c" * 40)
+            staged_caller = windows_signing.require_staged(
+                self.root, self.config, repository=REPOSITORY,
+                revision="b" * 40, caller_commit=SHA)
+            self.assertEqual(staged_caller, staged)
+
+    def test_hosted_acceptance_binds_evidence_to_the_workflow_caller_commit(self):
+        caller = "c" * 40
+        self.stage_unsigned()
+        (self.root / "build/windows-x64" / (self.cli + ".exe")).write_bytes(self.signed)
+        evidence = evidence_for(self.original_hex, self.signed_hex, config=self.config)
+        evidence["source"]["commit"] = caller
+        (self.root / "build/windows-x64" / windows_signing.EVIDENCE_NAME).write_text(
+            json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        self.mocks()
+        with patch.dict(os.environ, {"SIGNING_CALLER_COMMIT": caller}):
+            report = self.accept(signing=False)
+        self.assertEqual(report["steps"]["windows_signing"]["status"], "passed")
+        self.assertEqual(report["steps"]["windows_signing"]["details"]["sha256"], self.signed_hex)
 
     def test_artifact_layout_is_strict(self):
         self.stage_unsigned()

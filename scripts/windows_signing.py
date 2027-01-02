@@ -138,14 +138,25 @@ def verify_manifest_binding(evidence_path, manifest, executable):
 
 
 def verify_binding(evidence, config, root, *, repository, revision=None,
-                   unsigned_artifact_digest=None, expectations=None):
-    """Validate evidence identity and bind it to the provenance-verified manifest."""
+                   unsigned_artifact_digest=None, expectations=None,
+                   caller_commit=None):
+    """Validate evidence identity and bind it to the provenance-verified manifest.
+
+    The central service records the caller workflow's triggering commit. When the
+    release commit is created inside the same workflow run that commit differs
+    from the release revision; caller_commit carries the accepted triggering SHA.
+    """
     file = validate(evidence, config, repository, **(expectations or {}))
     unsigned = Path(root) / "build" / "windows-x64" / (config["cli"] + ".exe")
     manifest = verify(root, "windows-x64", unsigned)
     if file["original_sha256"] != manifest.get("binary_sha256"):
         raise ValueError("signed executable does not derive from the manifest-verified build")
-    if revision is not None and evidence["source"]["commit"] != revision:
+    if caller_commit is not None:
+        if not re.fullmatch(HEX40, caller_commit):
+            raise ValueError("windows signing caller commit is invalid")
+        if evidence["source"]["commit"] != caller_commit:
+            raise ValueError("windows signing evidence commit differs from the accepted workflow caller")
+    elif revision is not None and evidence["source"]["commit"] != revision:
         raise ValueError("windows signing evidence commit differs from the release revision")
     if (unsigned_artifact_digest is not None
             and evidence["source"]["artifact_sha256"].lower() != unsigned_artifact_digest.lower()):
@@ -209,12 +220,13 @@ def stage(root, config, artifact_dir, *, repository, unsigned_artifact_digest,
     return executable
 
 
-def require_staged(root, config, *, repository, revision):
+def require_staged(root, config, *, repository, revision, caller_commit=None):
     """Fail closed unless valid evidence binds the staged signed executable."""
     evidence = load(root, config)
     if evidence is None:
         raise ValueError("windows signing evidence is required but missing")
-    file = verify_binding(evidence, config, root, repository=repository, revision=revision)
+    file = verify_binding(evidence, config, root, repository=repository, revision=revision,
+                          caller_commit=caller_commit)
     executable = Path(root) / "build" / "windows-x64" / (config["cli"] + ".exe")
     if sha256(executable) != file["signed_sha256"].lower():
         raise ValueError("staged windows executable differs from the evidenced signed bytes")

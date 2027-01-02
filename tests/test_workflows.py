@@ -95,6 +95,8 @@ class WorkflowTests(unittest.TestCase):
         publish = (WORKFLOWS / "publish.yml").read_text()
         self.assertIn("windows_signing.py stage", publish)
         self.assertIn("--require-windows-signing", publish)
+        self.assertIn("SIGNING_CALLER_COMMIT: ${{ github.sha }}", publish)
+        self.assertIn('--commit "$SIGNING_CALLER_COMMIT"', publish)
         self.assertEqual(publish.count(CENTRAL_SIGNING_REF), 1)
         self.assertIn("id-token: write", publish)
         self.assertIn("sign-windows.yml@64b109de5473650452815bffe045dc2006abfaf4", publish)
