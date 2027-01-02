@@ -1,6 +1,6 @@
 {
   "name": "Text-to-SVG",
-  "version": "21.0.2",
+  "version": "21.0.3",
   "private": true,
   "description": "Single-line TrueType/OpenType text outlines to physical-unit SVG paths using FreeType and HarfBuzz",
   "license": "MIT",
